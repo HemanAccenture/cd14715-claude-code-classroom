@@ -64,51 +64,71 @@ export const SalesBriefingJSONSchema = zodToJsonSchema(SalesBriefingSchema, {
 
 // -----------------------------------------------------------------------------
 // TODO 1: Implement async generator input mode
-// This is the recommended pattern for streaming compatibility
 // -----------------------------------------------------------------------------
 
 async function* generateMessages(userMessage: string) {
-  throw new Error("TODO: Implement generateMessages async generator");
+  yield {
+    type: "user",
+    message: {
+      role: "user",
+      content: userMessage,
+    },
+    parent_tool_use_id: undefined,
+    session_id: undefined,
+  };
 }
 
 // -----------------------------------------------------------------------------
 // TODO 2: Define Subagent Definitions
-// Each agent needs: description, prompt, tools, model
-// Use model strings: 'sonnet', 'haiku', or 'opus'
 // -----------------------------------------------------------------------------
 
 const subagents: Record<string, AgentDefinition> = {
-  // TODO: Define "company-researcher" agent
-  // - description: "Research specialist that gathers company intelligence"
-  // - prompt: Instructions for gathering company size, industry, tech stack, news
-  // - tools: ["WebSearch"] (for web research)
   "company-researcher": {
-    description: "", // TODO: Add description
-    prompt: "", // TODO: Add prompt
-    tools: [], // TODO: What tools does this agent need?
-    model: "sonnet", // Use model string
+    description: "Research specialist that gathers company intelligence",
+    prompt: `Research the prospect company and gather:
+- Company size and estimated employee count
+- Industry and market position
+- Technology stack and products used
+- Recent company news and announcements
+- Estimated revenue and business growth indicators
+
+Return concise findings suitable for sales qualification.`,
+    tools: ["WebSearch"],
+    model: "sonnet",
   },
 
-  // TODO: Define "competitive-analyzer" agent
-  // - description: "Analyst that compares prospect's solution to ours"
-  // - prompt: Instructions for analyzing competitive position
-  // - tools: [] (no tools needed, uses provided context)
-  // - model: "haiku" (simpler analysis, lower cost)
   "competitive-analyzer": {
-    description: "", // TODO: Add description
-    prompt: "", // TODO: Add prompt
-    tools: [], // No tools needed
+    description: "Analyst that compares prospect's solution to ours",
+    prompt: `Analyze the company's likely current solution and competitive environment.
+
+Identify:
+- Current solution or vendor likely being used
+- Strengths and weaknesses of that approach
+- Advantages our solution could provide
+- Risks, objections, and concerns likely to arise
+
+Produce actionable sales insights.`,
+    tools: [],
     model: "haiku",
   },
 
-  // TODO: Define "qualification-scorer" agent
-  // - description: "Scorer that assesses BANT criteria and deal probability"
-  // - prompt: Instructions for BANT assessment (Budget, Authority, Need, Timeline)
-  // - tools: [] (no tools needed)
-  // - model: "haiku"
   "qualification-scorer": {
-    description: "", // TODO: Add description
-    prompt: "", // TODO: Add prompt
+    description:
+      "Scorer that assesses BANT criteria and deal probability",
+    prompt: `Evaluate the opportunity using BANT.
+
+Assess:
+- Budget availability and estimate
+- Authority and decision makers
+- Business need and urgency
+- Timeline for purchase
+
+Also estimate:
+- Deal size
+- Win probability percentage
+- Overall qualification strength
+
+Provide realistic sales qualification guidance.`,
     tools: [],
     model: "haiku",
   },
@@ -153,18 +173,38 @@ After all agents complete, compile a comprehensive sales briefing with:
 
 Return the briefing as structured JSON.`;
 
-  // TODO 3: Call the query function with:
-  // - prompt: Use the async generator (generateMessages)
-  // - options:
-  //   - allowedTools: ["Task"]
-  //   - agents: subagents
-  //   - model: "sonnet" (use string, not env var)
-  //   - outputFormat: { type: "json_schema", schema: SalesBriefingJSONSchema }
-  //   - maxTurns: 15
-  //
-  // TODO 4: Handle the message stream:
-  // - Log Task tool invocations (when block.type === "tool_use" && block.name === "Task")
-  // - Return SalesBriefingSchema.parse(message.structured_output) when result is success
+  const result = query({
+    prompt: generateMessages(orchestratorPrompt),
+    allowedTools: ["Task"],
+    agents: subagents,
+    model: "sonnet",
+    outputFormat: {
+      type: "json_schema",
+      schema: SalesBriefingJSONSchema,
+    },
+    maxTurns: 15,
+  });
 
-  throw new Error("TODO: Implement qualifyOpportunity using query() with subagents");
+  for await (const message of result) {
+    if (message.type === "assistant" && message.message?.content) {
+      for (const block of message.message.content) {
+        if (block.type === "tool_use" && block.name === "Task") {
+          console.log(
+            "[Task Invocation]",
+            JSON.stringify(block.input, null, 2)
+          );
+        }
+      }
+    }
+
+    if (
+      message.type === "result" &&
+      message.subtype === "success" &&
+      message.structured_output
+    ) {
+      return SalesBriefingSchema.parse(message.structured_output);
+    }
+  }
+
+  throw new Error("No structured output returned");
 }
